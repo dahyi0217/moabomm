@@ -6,8 +6,8 @@
   const STORAGE_KEYS = {
     REFS: 'moabom_refs_v1',
     LOGS: 'moabom_logs_v1',
+    TOPICS: 'moabom_custom_topics_v1',
     API_KEY: 'moabom_gemini_key',
-    CUSTOM_TOPICS: 'moabom_custom_topics_v1',
   };
 
   const state = {
@@ -59,7 +59,9 @@
     galleryCount: document.getElementById('galleryCount'),
     statusPills: document.querySelectorAll('[data-status-filter]'),
     resetFiltersBtn: document.getElementById('resetFiltersBtn'),
-    quickQueryChips: document.querySelectorAll('[data-quick-query]'),
+    colorSwatchesBar: document.getElementById('colorSwatchesBar'),
+    topicPillsBar: document.getElementById('topicPillsBar'),
+    quickQueryRow: document.getElementById('quickQueryRow'),
 
     masonryGrid: document.getElementById('masonryGrid'),
     emptyState: document.getElementById('emptyState'),
@@ -149,18 +151,6 @@
     }
 
     try {
-      const savedTopics = localStorage.getItem(STORAGE_KEYS.CUSTOM_TOPICS);
-      if (savedTopics) {
-        const parsedTopics = JSON.parse(savedTopics);
-        state.customTopics = Array.isArray(parsedTopics) ? parsedTopics.filter(Boolean) : [];
-      } else {
-        state.customTopics = [];
-      }
-    } catch {
-      state.customTopics = [];
-    }
-
-    try {
       const savedLogs = localStorage.getItem(STORAGE_KEYS.LOGS);
       if (savedLogs) {
         const parsed = JSON.parse(savedLogs);
@@ -186,8 +176,24 @@
       state.logs = { searchCount: 0, events: [] };
     }
 
+    try {
+      const savedTopics = localStorage.getItem(STORAGE_KEYS.TOPICS);
+      state.customTopics = savedTopics ? JSON.parse(savedTopics) : [];
+      if (!Array.isArray(state.customTopics)) state.customTopics = [];
+    } catch {
+      state.customTopics = [];
+    }
+
     const savedKey = localStorage.getItem(STORAGE_KEYS.API_KEY) || '';
     if (els.geminiApiKeyInput) els.geminiApiKeyInput.value = savedKey;
+  }
+
+  function saveCustomTopics() {
+    try {
+      localStorage.setItem(STORAGE_KEYS.TOPICS, JSON.stringify(state.customTopics));
+    } catch {
+      // ignore storage quota errors
+    }
   }
 
   function saveReferences() {
@@ -195,14 +201,6 @@
       localStorage.setItem(STORAGE_KEYS.REFS, JSON.stringify(state.references));
     } catch {
       showToast('브라우저 저장 용량 한도에 가까워 일부 이미지 저장에 실패했습니다.');
-    }
-  }
-
-  function saveCustomTopics() {
-    try {
-      localStorage.setItem(STORAGE_KEYS.CUSTOM_TOPICS, JSON.stringify(state.customTopics || []));
-    } catch {
-      // ignore storage quota errors
     }
   }
 
@@ -312,10 +310,12 @@
 
     els.searchInput.value = '';
     els.clearSearchBtn.classList.remove('is-visible');
+    // Reset custom topic dropdown
     setTopicDropdownValue('all');
     els.statusPills.forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.statusFilter === 'all');
     });
+    // Reset custom category dropdowns
     TAG_CATEGORIES.forEach((cat) => setCatDropdownValue(cat, ''));
     syncQuickQueryChips();
     renderGallery();
@@ -346,12 +346,18 @@
     }
   }
 
+  // Topic dropdown helpers
   function setTopicDropdownValue(value) {
     state.filters.topic = value;
     const label = value === 'all' ? '프로젝트 주제: 전체' : value;
     els.topicDropdownLabel.textContent = label;
     const isFiltered = value !== 'all';
     els.topicDropdownTrigger.classList.toggle('has-value', isFiltered);
+    if (els.topicPillsBar) {
+      els.topicPillsBar.querySelectorAll('[data-topic-pill]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.topicPill === value);
+      });
+    }
   }
 
   function setCatDropdownValue(cat, value) {
@@ -362,23 +368,33 @@
     const labelEl = container.querySelector('.cat-dropdown-label');
     if (labelEl) labelEl.textContent = value ? `${cat}: ${value}` : `${cat}: 전체`;
     if (trigger) trigger.classList.toggle('has-value', Boolean(value));
+    // update selected state inside menu
     container.querySelectorAll('.custom-dropdown__item').forEach((item) => {
       item.classList.toggle('is-selected', item.dataset.catValue === value || (value === '' && item.dataset.catValue === ''));
     });
+    if (cat === '색감' && els.colorSwatchesBar) {
+      els.colorSwatchesBar.querySelectorAll('[data-color-swatch]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.colorSwatch === value);
+      });
+    }
   }
 
   /* ------------------------------------------------------------------------
      Populate Dynamic Filter Dropdowns (Custom)
      ------------------------------------------------------------------------ */
   function populateFilterOptions() {
+    // Topics
     const currentTopic = state.filters.topic;
     const refTopics = Array.from(new Set(state.references.map((r) => r.projectTopic).filter(Boolean)));
     const customTopics = (state.customTopics || []).filter((t) => !refTopics.includes(t));
     const topics = [...refTopics, ...customTopics];
 
+    // Rebuild topic menu (keep "전체" and add-row, insert topic items between them)
     const menu = els.topicDropdownMenu;
+    // Remove existing topic items (not divider, not add-row, not "all")
     menu.querySelectorAll('[data-topic-value]:not([data-topic-value="all"])').forEach((el) => el.remove());
 
+    // Insert after the "all" item
     const allItem = menu.querySelector('[data-topic-value="all"]');
     topics.forEach((topic) => {
       const item = document.createElement('div');
@@ -390,9 +406,11 @@
       allItem.after(item);
     });
 
+    // Sync "all" selected state
     allItem.classList.toggle('is-selected', currentTopic === 'all');
     setTopicDropdownValue(currentTopic);
 
+    // 4-Category dropdowns
     TAG_CATEGORIES.forEach((cat) => {
       const container = document.getElementById(`catDropdown_${cat}`);
       if (!container) return;
@@ -407,6 +425,7 @@
 
       catMenu.innerHTML = '';
 
+      // "전체" option
       const allOpt = document.createElement('div');
       allOpt.className = 'custom-dropdown__item' + (prevVal === '' ? ' is-selected' : '');
       allOpt.role = 'option';
@@ -421,15 +440,128 @@
         item.role = 'option';
         item.dataset.catValue = tag;
         item.dataset.cat = cat;
-        item.textContent = tag;
+        if (cat === '색감') {
+          item.innerHTML = `<span class="color-dot-inline" style="background:${getColorHex(tag)};"></span><span>${escapeHtml(tag)}</span>`;
+        } else {
+          item.textContent = tag;
+        }
         catMenu.appendChild(item);
       });
     });
+
+    renderColorSwatches();
+    renderTopicPills(topics);
+    renderQuickQueryChips();
+  }
+
+  function renderColorSwatches() {
+    if (!els.colorSwatchesBar) return;
+    const colorCounts = new Map();
+    state.references.forEach((ref) => {
+      (ref.tags?.색감 || []).forEach((tag) => {
+        colorCounts.set(tag, (colorCounts.get(tag) || 0) + 1);
+      });
+    });
+    const colorTags = Array.from(colorCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([tag]) => tag)
+      .slice(0, 12);
+
+    const activeColor = state.filters.categories['색감'];
+    els.colorSwatchesBar.innerHTML =
+      '<span class="query-label">색상</span>' +
+      colorTags
+        .map((tag) => {
+          const hex = getColorHex(tag);
+          const isActive = activeColor === tag;
+          const label = tag.replace(/^#/, '');
+          return `<button type="button" class="color-swatch-btn ${isActive ? 'is-active' : ''}" data-color-swatch="${escapeHtml(tag)}" title="${escapeHtml(tag)} 색감으로 필터링">
+            <span class="color-swatch-dot" style="background:${hex};"></span>
+            <span>${escapeHtml(label)}</span>
+          </button>`;
+        })
+        .join('');
+  }
+
+  function renderTopicPills(topicsList) {
+    if (!els.topicPillsBar) return;
+    const activeTopic = state.filters.topic;
+    const topics = topicsList || Array.from(new Set(state.references.map((r) => r.projectTopic).filter(Boolean)));
+
+    els.topicPillsBar.innerHTML =
+      '<span class="query-label">주제</span>' +
+      `<button type="button" class="topic-pill-btn ${activeTopic === 'all' ? 'is-active' : ''}" data-topic-pill="all">전체</button>` +
+      topics
+        .map(
+          (t) =>
+            `<button type="button" class="topic-pill-btn ${activeTopic === t ? 'is-active' : ''}" data-topic-pill="${escapeHtml(t)}">${escapeHtml(t)}</button>`
+        )
+        .join('');
+  }
+
+  function renderQuickQueryChips() {
+    if (!els.quickQueryRow) return;
+
+    const suggestions = [];
+    const seenQueries = new Set();
+    const pushChip = (label, query) => {
+      if (!query || seenQueries.has(query) || suggestions.length >= 5) return;
+      seenQueries.add(query);
+      suggestions.push({ label, query });
+    };
+
+    // 1. Prioritize newly added (non-sample) references so uploaded tags/topics appear immediately
+    const customRefs = state.references.filter((r) => !/^ref_(0[1-9]|10)$/.test(r.id));
+    for (const ref of customRefs) {
+      const color = (ref.tags?.색감 || [])[0] || '';
+      const mood = (ref.tags?.분위기 || [])[0] || '';
+      const media = (ref.tags?.매체 || [])[0] || '';
+      const combo = [color, mood, media].filter(Boolean).join(' ');
+      if (combo) pushChip(combo, combo);
+      if (suggestions.length >= 2) break;
+    }
+
+    // 2. Curated editorial natural-language queries
+    pushChip('차분한 브라운 톤의 여백 많은 편집 디자인', '차분한 브라운 톤의 여백 많은 편집 디자인');
+    pushChip('따뜻한 감성의 패키지 브랜딩', '따뜻한 감성의 패키지 브랜딩');
+
+    // 3. Most frequent tag pairs from current archive
+    const freq = new Map();
+    state.references.forEach((ref) => {
+      TAG_CATEGORIES.forEach((cat) => {
+        (ref.tags?.[cat] || []).forEach((tag) => {
+          freq.set(tag, (freq.get(tag) || 0) + 1);
+        });
+      });
+    });
+    const topTags = Array.from(freq.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([tag]) => tag);
+
+    if (topTags.length >= 2) {
+      const pair = `${topTags[0]} ${topTags[1]}`;
+      pushChip(pair, pair);
+    }
+
+    pushChip('종이 질감 텍스처', '종이 질감 텍스처');
+    pushChip('#저채도', '#저채도');
+
+    els.quickQueryRow.innerHTML =
+      '<span class="query-label">추천 자연어 · 태그 질의</span>' +
+      suggestions
+        .map(
+          (s) =>
+            `<button type="button" class="query-chip" data-quick-query="${escapeHtml(s.query)}">${escapeHtml(s.label)}</button>`
+        )
+        .join('');
+
+    syncQuickQueryChips();
   }
 
   function syncQuickQueryChips() {
+    if (!els.quickQueryRow) return;
     const q = state.filters.query.trim();
-    els.quickQueryChips.forEach((chip) => {
+    els.quickQueryRow.querySelectorAll('[data-quick-query]').forEach((chip) => {
       chip.classList.toggle('is-active', chip.dataset.quickQuery === q);
     });
   }
@@ -579,6 +711,7 @@
       return;
     }
 
+    // Find shared tags present in >=2 selected items
     const tagFreq = new Map();
     selectedRefs.forEach((ref) => {
       const uniqueInRef = new Set(TAG_CATEGORIES.flatMap((c) => ref.tags[c] || []));
@@ -668,6 +801,7 @@
     els.lightboxTitle.textContent = ref.title;
     els.lightboxTopic.textContent = ref.projectTopic;
 
+    // Description view
     els.lightboxDescView.textContent = ref.description;
     els.lightboxDescView.hidden = false;
     els.lightboxDescEditWrap.hidden = true;
@@ -793,7 +927,9 @@
     els.commitAnalyzedBtn.hidden = true;
     els.fileInput.value = '';
 
-    const topics = Array.from(new Set([...state.references.map((r) => r.projectTopic), ...(state.customTopics || [])])).slice(0, 6);
+    // Populate topic suggestions (custom topics first so newly added topics are immediately visible)
+    const refTopics = Array.from(new Set(state.references.map((r) => r.projectTopic).filter(Boolean)));
+    const topics = Array.from(new Set([...(state.customTopics || []), ...refTopics])).slice(0, 10);
     els.topicSuggestions.innerHTML = topics
       .map(
         (t) =>
@@ -863,6 +999,7 @@
       )
       .join('');
 
+    // Wire the "더 추가" button
     const addMoreBtn = document.getElementById('addMoreImagesBtn');
     if (addMoreBtn) {
       addMoreBtn.addEventListener('click', () => els.fileInput.click());
@@ -978,6 +1115,7 @@
   function commitAnalyzedDrafts() {
     if (!state.analyzedDrafts.length) return;
 
+    // Sync any quick inline edits from preview inputs
     state.analyzedDrafts.forEach((draft, idx) => {
       const titleInput = els.generatedOutputList.querySelector(`[data-draft-title="${idx}"]`);
       const descInput = els.generatedOutputList.querySelector(`[data-draft-desc="${idx}"]`);
@@ -1102,65 +1240,65 @@
       els.searchInput.focus();
     });
 
-    // Quick query chips
-    els.quickQueryChips.forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const q = chip.dataset.quickQuery;
-        if (state.filters.query.trim() === q) {
-          state.filters.query = '';
-          els.searchInput.value = '';
-          els.clearSearchBtn.classList.remove('is-visible');
-        } else {
-          state.filters.query = q;
-          els.searchInput.value = q;
-          els.clearSearchBtn.classList.add('is-visible');
-        }
-        syncQuickQueryChips();
-        renderGallery();
-        if (state.filters.query) {
-          recordSearchSession(state.filters.query, getFilteredReferences().length);
-        }
+    // Color swatches quick filter (delegated)
+    els.colorSwatchesBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-color-swatch]');
+      if (!btn) return;
+      const tag = btn.dataset.colorSwatch;
+      const nextVal = state.filters.categories['색감'] === tag ? '' : tag;
+      setCatDropdownValue('색감', nextVal);
+      renderGallery();
+      if (nextVal) {
+        addLogEvent('색상 스와치 필터', nextVal, `${getFilteredReferences().length}건`);
+      }
+    });
+
+    // Topic pills quick filter (delegated)
+    els.topicPillsBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-topic-pill]');
+      if (!btn) return;
+      const val = btn.dataset.topicPill;
+      const nextTopic = val !== 'all' && state.filters.topic === val ? 'all' : val;
+      setTopicDropdownValue(nextTopic);
+      els.topicDropdownMenu.querySelectorAll('[data-topic-value]').forEach((el) => {
+        el.classList.toggle('is-selected', el.dataset.topicValue === nextTopic);
       });
+      renderGallery();
+      if (nextTopic !== 'all') {
+        addLogEvent('주제 칩 필터', nextTopic, `${getFilteredReferences().length}건`);
+      }
+    });
+
+    // Quick query chips (delegated so dynamically updated chips work seamlessly)
+    els.quickQueryRow.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-quick-query]');
+      if (!chip) return;
+      const q = chip.dataset.quickQuery;
+      if (state.filters.query.trim() === q) {
+        state.filters.query = '';
+        els.searchInput.value = '';
+        els.clearSearchBtn.classList.remove('is-visible');
+      } else {
+        state.filters.query = q;
+        els.searchInput.value = q;
+        els.clearSearchBtn.classList.add('is-visible');
+      }
+      syncQuickQueryChips();
+      renderGallery();
+      if (state.filters.query) {
+        recordSearchSession(state.filters.query, getFilteredReferences().length);
+      }
     });
 
     // ---- Custom dropdown: Topic ----
-    els.topicDropdownTrigger.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-    });
-
     els.topicDropdownTrigger.addEventListener('click', (e) => {
-      e.preventDefault();
       e.stopPropagation();
       toggleDropdown(els.topicDropdownTrigger, els.topicDropdownMenu);
     });
 
-    // Keep dropdown open when interacting with menu, input, or add button
-    ['pointerdown', 'mousedown', 'click'].forEach((evtName) => {
-      els.topicDropdownMenu.addEventListener(evtName, (e) => {
-        e.stopPropagation();
-      });
-    });
-
-    els.newTopicInput.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-    });
-    els.newTopicInput.addEventListener('mousedown', (e) => {
-      e.stopPropagation();
-    });
-    els.newTopicInput.addEventListener('click', (e) => {
-      e.stopPropagation();
-    });
-
-    els.addTopicBtn.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-    });
-    els.addTopicBtn.addEventListener('mousedown', (e) => {
-      e.stopPropagation();
-    });
-
-    // Topic menu item clicks (delegated)
+    // Topic menu clicks (delegated) — stopPropagation so clicking input/add-row never closes menu
     els.topicDropdownMenu.addEventListener('click', (e) => {
-      if (e.target.closest('.custom-dropdown__add-row')) return;
+      e.stopPropagation();
       const item = e.target.closest('[data-topic-value]');
       if (!item) return;
       const value = item.dataset.topicValue;
@@ -1179,38 +1317,31 @@
 
     // "새 주제 추가" button
     els.addTopicBtn.addEventListener('click', (e) => {
-      e.preventDefault();
       e.stopPropagation();
       const val = els.newTopicInput.value.trim();
       if (!val) {
         els.newTopicInput.focus();
         return;
       }
-      const existing = Array.from(
-        new Set([...state.references.map((r) => r.projectTopic).filter(Boolean), ...(state.customTopics || [])])
-      );
-      if (!existing.includes(val)) {
+      const existing = Array.from(new Set(state.references.map((r) => r.projectTopic)));
+      if (!existing.includes(val) && !(state.customTopics || []).includes(val)) {
         state.customTopics = state.customTopics || [];
-        state.customTopics.push(val);
+        state.customTopics.unshift(val);
         saveCustomTopics();
-        populateFilterOptions();
       }
-      setTopicDropdownValue(val);
-      els.topicDropdownMenu.querySelectorAll('[data-topic-value]').forEach((el) => {
-        el.classList.toggle('is-selected', el.dataset.topicValue === val);
-      });
+      populateFilterOptions();
       els.newTopicInput.value = '';
-      closeAllDropdowns();
-      renderGallery();
-      addLogEvent('프로젝트 주제 추가', `"${val}"`, '추가 완료');
+      addLogEvent('프로젝트 주제 추가', val, '목록 반영');
       showToast(`프로젝트 주제 "${val}"가 추가되었습니다.`);
     });
 
     els.newTopicInput.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         els.addTopicBtn.click();
+      } else if (e.key === 'Escape') {
+        closeAllDropdowns();
       }
     });
 
@@ -1220,17 +1351,12 @@
       const menu = container.querySelector('.custom-dropdown__menu');
       const cat = container.dataset.category;
 
-      trigger.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
-      });
-
       trigger.addEventListener('click', (e) => {
         e.stopPropagation();
         toggleDropdown(trigger, menu);
       });
 
       menu.addEventListener('click', (e) => {
-        e.stopPropagation();
         const item = e.target.closest('[data-cat-value]');
         if (!item) return;
         const value = item.dataset.catValue;
@@ -1241,10 +1367,7 @@
     });
 
     // Close dropdowns when clicking outside
-    document.addEventListener('click', (e) => {
-      if (e.target.closest('.custom-dropdown')) return;
-      closeAllDropdowns();
-    });
+    document.addEventListener('click', () => closeAllDropdowns());
 
     // Status pills
     els.statusPills.forEach((btn) => {
@@ -1483,7 +1606,6 @@
     els.resetSampleDataBtn.addEventListener('click', () => {
       if (!confirm('사용자 추가·수정 내역을 초기화하고 초기 샘플 10종으로 복원할까요?')) return;
       state.references = structuredClone(INITIAL_REFERENCES);
-      state.customTopics = [];
       state.compareIds = [];
       state.logs = {
         searchCount: 0,
@@ -1497,7 +1619,6 @@
         ],
       };
       saveReferences();
-      saveCustomTopics();
       saveLogs();
       populateFilterOptions();
       resetAllFilters();
@@ -1509,7 +1630,6 @@
       const payload = {
         exportedAt: new Date().toISOString(),
         totalReferences: state.references.length,
-        customTopics: state.customTopics || [],
         references: state.references.map(({ image, ...rest }) => ({
           ...rest,
           image: image.startsWith('data:') ? '[uploaded-data-url]' : image,
@@ -1543,7 +1663,6 @@
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        closeAllDropdowns();
         const openModals = Array.from(document.querySelectorAll('.modal-backdrop.is-open'));
         if (openModals.length) {
           closeModal(openModals[openModals.length - 1]);
